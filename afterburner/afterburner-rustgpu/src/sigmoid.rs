@@ -4,10 +4,12 @@ use afterburner_rustgpu_shared::activation::RustGpuSigmoidParams;
 
 use crate::{run_with_backend, RustGpu};
 
-impl SigmoidImpl<RustGpu, f32> for RustGpu {
-    fn sigmoid(input: &Tensor<RustGpu, 4, f32>) -> Tensor<RustGpu, 4, f32> {
+impl<const D: usize> SigmoidImpl<RustGpu, f32, D> for RustGpu {
+    fn sigmoid(input: &Tensor<RustGpu, D, f32>) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*input.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuSigmoidParams {
                 size: input.shape().size() as u32,

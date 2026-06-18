@@ -11,7 +11,7 @@ impl Default for NormalizeParams {
     fn default() -> Self {
         Self {
             p: 2.0,
-            dim: 1,
+            dim: 0,
             eps: 1e-12,
         }
     }

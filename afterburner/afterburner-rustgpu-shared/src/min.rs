@@ -188,7 +188,9 @@ mod tests {
             false,
         );
 
-        min(0, &params, &input, &mut output);
+        for i in 0..output.len() {
+            min(i, &params, &input, &mut output);
+        }
         // Expected: min along rows = [1, 0, 3]
         assert_eq!(output[0], 1.0);
         assert_eq!(output[1], 0.0);

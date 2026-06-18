@@ -4,10 +4,13 @@ use lazy_static::lazy_static;
 
 use afterburner_core::prelude::*;
 
+pub mod argmax;
 pub mod batch_norm;
 pub mod channel_normalize;
 pub mod conv2d;
+pub mod matmul;
 pub mod prelude;
+pub mod softmax;
 
 lazy_static! {
     static ref DATA: Mutex<HashMap<usize, Vec<u8>>> = Mutex::new(HashMap::new());

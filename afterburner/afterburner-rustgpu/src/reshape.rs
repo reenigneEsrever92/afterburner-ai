@@ -22,6 +22,8 @@ impl UpsampleImpl<RustGpu, f32> for RustGpu {
             ];
             let output = Tensor::create(output_shape);
 
+            backend.create_buffer(output.id, output.size()).unwrap();
+
             let gpu_params = RustGpuUpsampleParams {
                 input_shape: RustGpuShape([
                     input_shape[0] as u32,
@@ -79,6 +81,8 @@ impl ConcatenateImpl<RustGpu, f32> for RustGpu {
                 output_shape[3],
             ]);
 
+            backend.create_buffer(output.id, output.size()).unwrap();
+
             let gpu_params = RustGpuConcatenateParams {
                 input_a_shape: RustGpuShape([
                     a_shape[0] as u32,
@@ -120,6 +124,8 @@ impl TransposeImpl<RustGpu, f32> for RustGpu {
             ];
             let output = Tensor::create(output_shape);
 
+            backend.create_buffer(output.id, output.size()).unwrap();
+
             let gpu_params = RustGpuTransposeParams {
                 input_shape: RustGpuShape([
                     input_shape[0] as u32,
@@ -160,6 +166,8 @@ impl SliceImpl<RustGpu, f32> for RustGpu {
                 params.size[2],
                 params.size[3],
             ]);
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let input_shape = input.shape().as_slice();
             let gpu_params = RustGpuSliceParams {

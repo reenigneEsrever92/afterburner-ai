@@ -1,0 +1,13 @@
+[package]
+name = "afterburner-pytorch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tracing = { workspace = true }
+thiserror = { workspace = true }
+zip = "2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tracing-test = { workspace = true }

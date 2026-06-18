@@ -11,30 +11,48 @@ impl Default for LeakyReLUParams {
     }
 }
 
-pub trait LeakyReLUImpl<B: Backend, T: Clone> {
-    fn leaky_relu(input: &Tensor<B, 4, T>, params: LeakyReLUParams) -> Tensor<B, 4, T>;
+pub trait LeakyReLUImpl<B: Backend, T: Clone, const D: usize> {
+    fn leaky_relu(input: &Tensor<B, D, T>, params: LeakyReLUParams) -> Tensor<B, D, T>;
 }
 
-pub trait LeakyReLU<B: Backend, T: Clone> {
-    fn leaky_relu(&self, alpha: f32) -> AbResult<Tensor<B, 4, T>>;
+pub trait LeakyReLU<B: Backend, T: Clone, const D: usize> {
+    fn leaky_relu(&self, alpha: f32) -> AbResult<Tensor<B, D, T>>;
 }
 
-impl<B: Backend + LeakyReLUImpl<B, T>, T: Clone> LeakyReLU<B, T> for Tensor<B, 4, T> {
-    fn leaky_relu(&self, alpha: f32) -> AbResult<Tensor<B, 4, T>> {
+impl<B: Backend + LeakyReLUImpl<B, T, D>, T: Clone, const D: usize> LeakyReLU<B, T, D>
+    for Tensor<B, D, T>
+{
+    fn leaky_relu(&self, alpha: f32) -> AbResult<Tensor<B, D, T>> {
         Ok(B::leaky_relu(self, LeakyReLUParams { alpha }))
     }
 }
 
-pub trait SigmoidImpl<B: Backend, T: Clone> {
-    fn sigmoid(input: &Tensor<B, 4, T>) -> Tensor<B, 4, T>;
+pub trait SigmoidImpl<B: Backend, T: Clone, const D: usize> {
+    fn sigmoid(input: &Tensor<B, D, T>) -> Tensor<B, D, T>;
 }
 
-pub trait Sigmoid<B: Backend, T: Clone> {
-    fn sigmoid(&self) -> AbResult<Tensor<B, 4, T>>;
+pub trait Sigmoid<B: Backend, T: Clone, const D: usize> {
+    fn sigmoid(&self) -> AbResult<Tensor<B, D, T>>;
 }
 
-impl<B: Backend + SigmoidImpl<B, T>, T: Clone> Sigmoid<B, T> for Tensor<B, 4, T> {
-    fn sigmoid(&self) -> AbResult<Tensor<B, 4, T>> {
+impl<B: Backend + SigmoidImpl<B, T, D>, T: Clone, const D: usize> Sigmoid<B, T, D>
+    for Tensor<B, D, T>
+{
+    fn sigmoid(&self) -> AbResult<Tensor<B, D, T>> {
         Ok(B::sigmoid(self))
+    }
+}
+
+pub trait SiLUImpl<B: Backend, T: Clone, const D: usize> {
+    fn silu(input: &Tensor<B, D, T>) -> Tensor<B, D, T>;
+}
+
+pub trait SiLU<B: Backend, T: Clone, const D: usize> {
+    fn silu(&self) -> AbResult<Tensor<B, D, T>>;
+}
+
+impl<B: Backend + SiLUImpl<B, T, D>, T: Clone, const D: usize> SiLU<B, T, D> for Tensor<B, D, T> {
+    fn silu(&self) -> AbResult<Tensor<B, D, T>> {
+        Ok(B::silu(self))
     }
 }

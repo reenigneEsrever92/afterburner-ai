@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 afterburner-core = { path = "../afterburner-core" }
+half = { workspace = true }

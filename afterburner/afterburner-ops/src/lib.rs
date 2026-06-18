@@ -1,9 +1,16 @@
 pub mod activation;
+pub mod attention;
 pub mod batch_norm;
 pub mod conv;
 pub mod elementwise;
+pub mod gather;
+pub mod matmul;
+pub mod pool;
 pub mod prelude;
 pub mod reduction;
 pub mod reshape;
+pub mod rms_norm;
+pub mod rope;
+pub mod softmax;
 pub mod transforms;
 pub mod vector;

@@ -1,4 +1,5 @@
 use afterburner_core::prelude::*;
+use half::{bf16, f16};
 
 use crate::{run_with_backend, RustGpu};
 
@@ -33,6 +34,38 @@ impl<const D: usize> ConvertImpl<RustGpu, D, f32, u8> for RustGpu {
         })
     }
 }
+
+macro_rules! impl_gpu_convert {
+    ($from:ty, $to:ty, $shader:expr) => {
+        impl<const D: usize> ConvertImpl<RustGpu, D, $from, $to> for RustGpu {
+            fn convert(input: &Tensor<RustGpu, D, $from>) -> Tensor<RustGpu, D, $to> {
+                run_with_backend(|backend| {
+                    let t = Tensor::create(*input.shape());
+
+                    backend
+                        .create_buffer(t.id, t.size())
+                        .expect("New buffer created");
+
+                    backend.run_shader($shader, input.id, t.id);
+
+                    t
+                })
+            }
+        }
+    };
+}
+
+// f32 <-> f16
+impl_gpu_convert!(f32, f16, "convert_f32_f16");
+impl_gpu_convert!(f16, f32, "convert_f16_f32");
+
+// f32 <-> bf16
+impl_gpu_convert!(f32, bf16, "convert_f32_bf16");
+impl_gpu_convert!(bf16, f32, "convert_bf16_f32");
+
+// f16 <-> bf16
+impl_gpu_convert!(f16, bf16, "convert_f16_bf16");
+impl_gpu_convert!(bf16, f16, "convert_bf16_f16");
 
 // Specialized image conversion functions
 impl RustGpu {

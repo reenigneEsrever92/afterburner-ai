@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 tracing = { workspace = true }
 lazy_static = { workspace = true }
+half = { workspace = true }
 
 afterburner-core = { path = "../afterburner-core" }
 afterburner-ops = { path = "../afterburner-ops" }

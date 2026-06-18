@@ -1,4 +1,8 @@
-use std::{collections::HashMap, ops::Deref, sync::Mutex};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::{Mutex, OnceLock},
+};
 
 use afterburner_core::error::Error;
 use afterburner_core::prelude::*;
@@ -8,15 +12,28 @@ use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, Features, Limits, PipelineCompilationOptions,
 };
 
+pub mod argmax;
+pub mod attention;
 pub mod batch_norm;
 pub mod channel_normalize;
 pub mod conv2d;
 pub mod convert;
+pub mod elementwise;
+pub mod gather;
+pub mod leaky_relu;
+pub mod matmul;
 pub mod max;
+pub mod maxpool2d;
 pub mod min;
 pub mod normalize;
 pub mod prelude;
 pub mod range_normalize;
+pub mod reshape;
+pub mod rms_norm;
+pub mod rope;
+pub mod sigmoid;
+pub mod silu;
+pub mod softmax;
 
 const SHADER: &[u8] = include_bytes!(env!("afterburner_shaders.spv"));
 
@@ -33,10 +50,11 @@ pub struct RustGpuBackend {
 
 impl RustGpuBackend {
     pub fn create_buffer(&mut self, id: usize, size: usize) -> Result<(), Error> {
+        let aligned_size = (size + 3) & !3;
         let buffer = self.device.create_buffer(&BufferDescriptor {
             label: Some(&format!("Compute Buffer [ id = {id} ]")),
             usage: BufferUsages::COPY_SRC | BufferUsages::UNIFORM | BufferUsages::STORAGE,
-            size: size as u64,
+            size: aligned_size as u64,
             mapped_at_creation: false,
         });
 
@@ -47,11 +65,21 @@ impl RustGpuBackend {
 
     pub fn create_buffer_init<T: Clone>(&mut self, id: usize, data: Vec<T>) -> Result<(), Error> {
         let contents = cast_slice(data.as_slice());
+        let raw_len = contents.len();
+        let aligned_len = (raw_len + 3) & !3;
+        let padded = if aligned_len > raw_len {
+            let mut v = Vec::with_capacity(aligned_len);
+            v.extend_from_slice(contents);
+            v.resize(aligned_len, 0);
+            v
+        } else {
+            contents.to_vec()
+        };
 
         let buffer = self.device.create_buffer_init(&BufferInitDescriptor {
             label: Some(&format!("Compute Buffer [ id = {id} ]")),
             usage: BufferUsages::COPY_SRC | BufferUsages::UNIFORM | BufferUsages::STORAGE,
-            contents,
+            contents: &padded,
         });
 
         self.buffers.insert(id, buffer);
@@ -83,7 +111,7 @@ impl RustGpuBackend {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
-        encoder.copy_buffer_to_buffer(tensor_buffer, 0, &output_buffer, 0, raw_size);
+        encoder.copy_buffer_to_buffer(tensor_buffer, 0, &output_buffer, 0, aligned_size);
 
         self.queue.submit([encoder.finish()]);
 
@@ -380,7 +408,7 @@ impl RustGpuBackend {
             cpass.set_bind_group(0, &bind_group, &[]);
             cpass.set_pipeline(&compute_pipeline);
             cpass.set_push_constants(0, cast_struct(&params));
-            self.safe_dispatch_workgroups(&mut cpass, output_buffer_id, 256);
+            self.safe_dispatch_workgroups(&mut cpass, output_buffer_id, std::mem::size_of::<f32>());
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -504,7 +532,7 @@ impl RustGpuBackend {
             cpass.set_pipeline(&compute_pipeline);
             cpass.set_push_constants(0, cast_struct(&params));
 
-            self.safe_dispatch_workgroups(&mut cpass, output_buffer_id, 256);
+            self.safe_dispatch_workgroups(&mut cpass, output_buffer_id, std::mem::size_of::<f32>());
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -663,62 +691,72 @@ impl Backend for RustGpu {
     }
 }
 
+/// OnceLock ensures the GPU backend is only initialized once, even when called
+/// from multiple threads simultaneously (e.g. when running parallel tests).
+static INIT: OnceLock<()> = OnceLock::new();
+
 pub fn init() {
-    let backend = smol::block_on(async move {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
-
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
+    INIT.get_or_init(|| {
+        let backend = smol::block_on(async move {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
                 ..Default::default()
-            })
-            .await
-            .unwrap();
+            });
 
-        let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    required_features: Features::PUSH_CONSTANTS
-                        | Features::SPIRV_SHADER_PASSTHROUGH,
-                    required_limits: Limits {
-                        max_push_constant_size: 256,
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+
+            let adapter_limits = adapter.limits();
+            let (device, queue) = adapter
+                .request_device(
+                    &wgpu::DeviceDescriptor {
+                        required_features: Features::PUSH_CONSTANTS
+                            | Features::SPIRV_SHADER_PASSTHROUGH,
+                        required_limits: Limits {
+                            max_push_constant_size: 256,
+                            // The wgpu default (256 MiB) is far too small for LLM
+                            // weight tensors. Request up to the adapter's maximum.
+                            max_buffer_size: adapter_limits.max_buffer_size,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .unwrap();
+                    None,
+                )
+                .await
+                .unwrap();
 
-        let shader = unsafe {
-            device.create_shader_module_spirv(&wgpu::ShaderModuleDescriptorSpirV {
-                label: Some("Shader"),
-                source: wgpu::util::make_spirv_raw(SHADER),
-            })
+            let shader = unsafe {
+                device.create_shader_module_spirv(&wgpu::ShaderModuleDescriptorSpirV {
+                    label: Some("Shader"),
+                    source: wgpu::util::make_spirv_raw(SHADER),
+                })
+            };
+
+            RustGpuBackend {
+                adapter,
+                device,
+                queue,
+                shader,
+                buffers: HashMap::new(),
+            }
+        });
+
+        let lock_result = BACKEND.lock();
+        let mut lock = match lock_result {
+            Ok(lock) => lock,
+            Err(poisoned) => {
+                eprintln!("Warning: RustGpu backend mutex was poisoned during init, recovering...");
+                poisoned.into_inner()
+            }
         };
-
-        RustGpuBackend {
-            adapter,
-            device,
-            queue,
-            shader,
-            buffers: HashMap::new(),
-        }
+        *lock = Some(backend);
     });
-
-    let lock_result = BACKEND.lock();
-    let mut lock = match lock_result {
-        Ok(lock) => lock,
-        Err(poisoned) => {
-            eprintln!("Warning: RustGpu backend mutex was poisoned during init, recovering...");
-            poisoned.into_inner()
-        }
-    };
-    *lock = Some(backend);
 }
 
 pub fn run_with_backend<T>(func: impl FnOnce(&mut RustGpuBackend) -> T) -> T {

@@ -4,13 +4,15 @@ use afterburner_rustgpu_shared::activation::RustGpuLeakyReLUParams;
 
 use crate::{run_with_backend, RustGpu};
 
-impl LeakyReLUImpl<RustGpu, f32> for RustGpu {
+impl<const D: usize> LeakyReLUImpl<RustGpu, f32, D> for RustGpu {
     fn leaky_relu(
-        input: &Tensor<RustGpu, 4, f32>,
+        input: &Tensor<RustGpu, D, f32>,
         params: LeakyReLUParams,
-    ) -> Tensor<RustGpu, 4, f32> {
+    ) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*input.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuLeakyReLUParams {
                 alpha: params.alpha,

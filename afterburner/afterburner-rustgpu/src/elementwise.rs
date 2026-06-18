@@ -4,10 +4,12 @@ use afterburner_rustgpu_shared::elementwise::RustGpuElementwiseParams;
 
 use crate::{run_with_backend, RustGpu};
 
-impl AddImpl<RustGpu, f32> for RustGpu {
-    fn add(a: &Tensor<RustGpu, 4, f32>, b: &Tensor<RustGpu, 4, f32>) -> Tensor<RustGpu, 4, f32> {
+impl<const D: usize> AddImpl<RustGpu, f32, D> for RustGpu {
+    fn add(a: &Tensor<RustGpu, D, f32>, b: &Tensor<RustGpu, D, f32>) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*a.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuElementwiseParams {
                 size: a.shape().size() as u32,
@@ -20,10 +22,12 @@ impl AddImpl<RustGpu, f32> for RustGpu {
     }
 }
 
-impl SubImpl<RustGpu, f32> for RustGpu {
-    fn sub(a: &Tensor<RustGpu, 4, f32>, b: &Tensor<RustGpu, 4, f32>) -> Tensor<RustGpu, 4, f32> {
+impl<const D: usize> SubImpl<RustGpu, f32, D> for RustGpu {
+    fn sub(a: &Tensor<RustGpu, D, f32>, b: &Tensor<RustGpu, D, f32>) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*a.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuElementwiseParams {
                 size: a.shape().size() as u32,
@@ -36,10 +40,12 @@ impl SubImpl<RustGpu, f32> for RustGpu {
     }
 }
 
-impl MulImpl<RustGpu, f32> for RustGpu {
-    fn mul(a: &Tensor<RustGpu, 4, f32>, b: &Tensor<RustGpu, 4, f32>) -> Tensor<RustGpu, 4, f32> {
+impl<const D: usize> MulImpl<RustGpu, f32, D> for RustGpu {
+    fn mul(a: &Tensor<RustGpu, D, f32>, b: &Tensor<RustGpu, D, f32>) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*a.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuElementwiseParams {
                 size: a.shape().size() as u32,
@@ -52,10 +58,12 @@ impl MulImpl<RustGpu, f32> for RustGpu {
     }
 }
 
-impl DivImpl<RustGpu, f32> for RustGpu {
-    fn div(a: &Tensor<RustGpu, 4, f32>, b: &Tensor<RustGpu, 4, f32>) -> Tensor<RustGpu, 4, f32> {
+impl<const D: usize> DivImpl<RustGpu, f32, D> for RustGpu {
+    fn div(a: &Tensor<RustGpu, D, f32>, b: &Tensor<RustGpu, D, f32>) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let output = Tensor::create(*a.shape());
+
+            backend.create_buffer(output.id, output.size()).unwrap();
 
             let gpu_params = RustGpuElementwiseParams {
                 size: a.shape().size() as u32,

@@ -2,19 +2,28 @@
 #![feature(generic_const_exprs)]
 
 use afterburner_rustgpu_shared::activation::{
-    RustGpuLeakyReLUParams, RustGpuReLUParams, RustGpuSigmoidParams, RustGpuTanhParams,
+    RustGpuLeakyReLUParams, RustGpuReLUParams, RustGpuSiLUParams, RustGpuSigmoidParams,
+    RustGpuTanhParams,
 };
+use afterburner_rustgpu_shared::argmax::RustGpuArgMaxParams;
+use afterburner_rustgpu_shared::attention::RustGpuAttentionParams;
 use afterburner_rustgpu_shared::batch_norm::RustGpuBatchNormParams;
 use afterburner_rustgpu_shared::channel_normalize::RustGpuChannelNormalizeParams;
 use afterburner_rustgpu_shared::conv2d::RustGpuConv2DParams;
 use afterburner_rustgpu_shared::elementwise::RustGpuElementwiseParams;
+use afterburner_rustgpu_shared::gather::RustGpuGatherParams;
+use afterburner_rustgpu_shared::matmul::{RustGpuBatchedMatMulParams, RustGpuMatMulParams};
 use afterburner_rustgpu_shared::max::RustGpuMaxParams;
+use afterburner_rustgpu_shared::maxpool2d::RustGpuMaxPool2DParams;
 use afterburner_rustgpu_shared::min::RustGpuMinParams;
 use afterburner_rustgpu_shared::normalize::RustGpuNormalizeParams;
 use afterburner_rustgpu_shared::range_normalize::RustGpuRangeNormalizeParams;
 use afterburner_rustgpu_shared::reshape::{
     RustGpuConcatenateParams, RustGpuSliceParams, RustGpuTransposeParams, RustGpuUpsampleParams,
 };
+use afterburner_rustgpu_shared::rms_norm::RustGpuRmsNormParams;
+use afterburner_rustgpu_shared::rope::RustGpuRoPEParams;
+use afterburner_rustgpu_shared::softmax::RustGpuSoftmaxParams;
 use spirv_std::{glam::UVec3, spirv};
 
 #[spirv(compute(threads(256)))]
@@ -58,6 +67,97 @@ pub fn convert_f32_u8(
             input[idx]
         };
         output[idx] = clamped as u8;
+    }
+}
+
+// Half-precision storage is 2 bytes per element, read/written here at the byte
+// level to avoid requiring the Int16 SPIR-V capability. The actual bit-level
+// conversions live in `afterburner_rustgpu_shared::convert` and are shared with
+// the host so they match the `half` crate exactly.
+
+#[spirv(compute(threads(64)))]
+pub fn convert_f32_f16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [u8],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < input.len() {
+        let bits = afterburner_rustgpu_shared::convert::f32_to_f16_bits(input[idx]);
+        output[idx * 2] = (bits & 0xff) as u8;
+        output[idx * 2 + 1] = (bits >> 8) as u8;
+    }
+}
+
+#[spirv(compute(threads(64)))]
+pub fn convert_f16_f32(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        let bits = (input[idx * 2] as u16) | ((input[idx * 2 + 1] as u16) << 8);
+        output[idx] = afterburner_rustgpu_shared::convert::f16_bits_to_f32(bits);
+    }
+}
+
+#[spirv(compute(threads(64)))]
+pub fn convert_f32_bf16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [u8],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < input.len() {
+        let bits = afterburner_rustgpu_shared::convert::f32_to_bf16_bits(input[idx]);
+        output[idx * 2] = (bits & 0xff) as u8;
+        output[idx * 2 + 1] = (bits >> 8) as u8;
+    }
+}
+
+#[spirv(compute(threads(64)))]
+pub fn convert_bf16_f32(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        let bits = (input[idx * 2] as u16) | ((input[idx * 2 + 1] as u16) << 8);
+        output[idx] = afterburner_rustgpu_shared::convert::bf16_bits_to_f32(bits);
+    }
+}
+
+#[spirv(compute(threads(64)))]
+pub fn convert_f16_bf16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [u8],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < input.len() / 2 {
+        let in_bits = (input[idx * 2] as u16) | ((input[idx * 2 + 1] as u16) << 8);
+        let f = afterburner_rustgpu_shared::convert::f16_bits_to_f32(in_bits);
+        let out_bits = afterburner_rustgpu_shared::convert::f32_to_bf16_bits(f);
+        output[idx * 2] = (out_bits & 0xff) as u8;
+        output[idx * 2 + 1] = (out_bits >> 8) as u8;
+    }
+}
+
+#[spirv(compute(threads(64)))]
+pub fn convert_bf16_f16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [u8],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < input.len() / 2 {
+        let in_bits = (input[idx * 2] as u16) | ((input[idx * 2 + 1] as u16) << 8);
+        let f = afterburner_rustgpu_shared::convert::bf16_bits_to_f32(in_bits);
+        let out_bits = afterburner_rustgpu_shared::convert::f32_to_f16_bits(f);
+        output[idx * 2] = (out_bits & 0xff) as u8;
+        output[idx * 2 + 1] = (out_bits >> 8) as u8;
     }
 }
 
@@ -452,6 +552,19 @@ pub fn relu(
     }
 }
 
+#[spirv(compute(threads(64)))]
+pub fn silu(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuSiLUParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::activation::silu(idx, &params, input, output);
+    }
+}
+
 // Element-wise operations
 #[spirv(compute(threads(64)))]
 pub fn elementwise_add(
@@ -509,6 +622,20 @@ pub fn elementwise_div(
     }
 }
 
+// Pooling operations
+#[spirv(compute(threads(64)))]
+pub fn maxpool2d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuMaxPool2DParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::maxpool2d::maxpool2d(idx, &params, input, output);
+    }
+}
+
 // Reshape operations
 #[spirv(compute(threads(64)))]
 pub fn upsample_nearest(
@@ -560,5 +687,239 @@ pub fn transpose(
     let idx = (id.y * 65535 + id.x) as usize;
     if idx < output.len() {
         afterburner_rustgpu_shared::reshape::transpose(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn matmul(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuMatMulParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] a: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] b: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::matmul::matmul(idx, &params, a, b, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn matmul_batched(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuBatchedMatMulParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] a: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] b: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::matmul::batched_matmul(idx, &params, a, b, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn matmul_f16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuMatMulParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] a: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] b: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::matmul::matmul_f16(idx, &params, a, b, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn matmul_bf16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuMatMulParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] a: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] b: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::matmul::matmul_bf16(idx, &params, a, b, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn softmax(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuSoftmaxParams<1>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::softmax::softmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn softmax_2d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuSoftmaxParams<2>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::softmax::softmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn softmax_3d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuSoftmaxParams<3>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::softmax::softmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn argmax(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuArgMaxParams<1>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [i32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::argmax::argmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn argmax_2d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuArgMaxParams<2>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [i32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::argmax::argmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn argmax_3d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuArgMaxParams<3>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [i32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::argmax::argmax(idx, &params, input, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn rms_norm_2d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuRmsNormParams<2>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] weight: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::rms_norm::rms_norm(idx, &params, input, weight, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn rms_norm_3d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuRmsNormParams<3>,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] weight: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::rms_norm::rms_norm(idx, &params, input, weight, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn rope(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuRoPEParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] cos: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] sin: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::rope::rope(idx, &params, input, cos, sin, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn gather(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuGatherParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] weight: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] indices: &[i32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::gather::gather(idx, &params, weight, indices, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn gather_f16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuGatherParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] weight: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] indices: &[i32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::gather::gather_f16(idx, &params, weight, indices, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn gather_bf16(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuGatherParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] weight: &[u8],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] indices: &[i32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::gather::gather_bf16(idx, &params, weight, indices, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn attention(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuAttentionParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] q: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] k: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] v: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::attention::attention(idx, &params, q, k, v, output);
     }
 }

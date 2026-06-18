@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // std::env::set_current_dir(args.path);
     let result = SpirvBuilder::new("afterburner-shaders", "spirv-unknown-vulkan1.4")
         .capability(spirv_builder::Capability::Int8)
+        .capability(spirv_builder::Capability::Int16)
         .build()?;
 
     // Set the environment variable for the build script to find the compiled shader

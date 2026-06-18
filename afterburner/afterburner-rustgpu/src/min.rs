@@ -8,155 +8,50 @@ impl<const D: usize> MinImpl<RustGpu, f32, D> for RustGpu {
     fn min(input: &Tensor<RustGpu, D, f32>, params: MinParams) -> Tensor<RustGpu, D, f32> {
         run_with_backend(|backend| {
             let input_shape = input.shape();
+            let input_slice = input_shape.as_slice();
 
-            // For simplicity, output has same shape as input for now
-            let output_shape = *input_shape;
+            // Compute output shape: same dimensions as input, but reduced
+            // dimensions are set to 1 (keep_dims is handled by the shader).
+            let mut output_size = [0usize; D];
+            if let Some(dim) = params.dim {
+                let dim = if dim < 0 { D as i32 + dim } else { dim } as usize;
+                for (i, &s) in input_slice.iter().enumerate() {
+                    output_size[i] = if i == dim { 1 } else { s };
+                }
+            } else {
+                // Global min: reduce all dimensions to 1
+                for i in 0..D {
+                    output_size[i] = 1;
+                }
+            }
 
-            let output = Tensor::create(output_shape);
+            let output = Tensor::create(Shape::from(output_size));
             backend.create_buffer(output.id, output.size()).unwrap();
 
-            // Convert shapes to RustGpuShape based on dimension count
+            let output_slice = output.shape().as_slice();
+
+            // Convert to u32 arrays for the shader params
+            let mut input_shape_u32 = [0u32; D];
+            let mut output_shape_u32 = [0u32; D];
+            for i in 0..D {
+                input_shape_u32[i] = input_slice[i] as u32;
+                output_shape_u32[i] = output_slice[i] as u32;
+            }
+
+            let shader_params = RustGpuMinParams {
+                input_shape: RustGpuShape(input_shape_u32),
+                output_shape: RustGpuShape(output_shape_u32),
+                dim: params.dim.unwrap_or(-1),
+                keep_dims: if params.keep_dims { 1 } else { 0 },
+            };
+
             match D {
-                1 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([input_shape_slice[0] as u32]),
-                            output_shape: RustGpuShape([output_shape_slice[0] as u32]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
-                2 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min_2d",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([
-                                input_shape_slice[0] as u32,
-                                input_shape_slice[1] as u32,
-                            ]),
-                            output_shape: RustGpuShape([
-                                output_shape_slice[0] as u32,
-                                output_shape_slice[1] as u32,
-                            ]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
-                3 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min_3d",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([
-                                input_shape_slice[0] as u32,
-                                input_shape_slice[1] as u32,
-                                input_shape_slice[2] as u32,
-                            ]),
-                            output_shape: RustGpuShape([
-                                output_shape_slice[0] as u32,
-                                output_shape_slice[1] as u32,
-                                output_shape_slice[2] as u32,
-                            ]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
-                4 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min_4d",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([
-                                input_shape_slice[0] as u32,
-                                input_shape_slice[1] as u32,
-                                input_shape_slice[2] as u32,
-                                input_shape_slice[3] as u32,
-                            ]),
-                            output_shape: RustGpuShape([
-                                output_shape_slice[0] as u32,
-                                output_shape_slice[1] as u32,
-                                output_shape_slice[2] as u32,
-                                output_shape_slice[3] as u32,
-                            ]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
-                5 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min_5d",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([
-                                input_shape_slice[0] as u32,
-                                input_shape_slice[1] as u32,
-                                input_shape_slice[2] as u32,
-                                input_shape_slice[3] as u32,
-                                input_shape_slice[4] as u32,
-                            ]),
-                            output_shape: RustGpuShape([
-                                output_shape_slice[0] as u32,
-                                output_shape_slice[1] as u32,
-                                output_shape_slice[2] as u32,
-                                output_shape_slice[3] as u32,
-                                output_shape_slice[4] as u32,
-                            ]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
-                6 => {
-                    let input_shape_slice = input_shape.as_slice();
-                    let output_shape_slice = output_shape.as_slice();
-                    backend.run_shader_with_params(
-                        "min_6d",
-                        input.id,
-                        output.id,
-                        RustGpuMinParams {
-                            input_shape: RustGpuShape([
-                                input_shape_slice[0] as u32,
-                                input_shape_slice[1] as u32,
-                                input_shape_slice[2] as u32,
-                                input_shape_slice[3] as u32,
-                                input_shape_slice[4] as u32,
-                                input_shape_slice[5] as u32,
-                            ]),
-                            output_shape: RustGpuShape([
-                                output_shape_slice[0] as u32,
-                                output_shape_slice[1] as u32,
-                                output_shape_slice[2] as u32,
-                                output_shape_slice[3] as u32,
-                                output_shape_slice[4] as u32,
-                                output_shape_slice[5] as u32,
-                            ]),
-                            dim: params.dim.unwrap_or(-1),
-                            keep_dims: if params.keep_dims { 1 } else { 0 },
-                        },
-                    );
-                }
+                1 => backend.run_shader_with_params("min", input.id, output.id, shader_params),
+                2 => backend.run_shader_with_params("min_2d", input.id, output.id, shader_params),
+                3 => backend.run_shader_with_params("min_3d", input.id, output.id, shader_params),
+                4 => backend.run_shader_with_params("min_4d", input.id, output.id, shader_params),
+                5 => backend.run_shader_with_params("min_5d", input.id, output.id, shader_params),
+                6 => backend.run_shader_with_params("min_6d", input.id, output.id, shader_params),
                 _ => panic!("Unsupported tensor dimension: {}", D),
             }
 
