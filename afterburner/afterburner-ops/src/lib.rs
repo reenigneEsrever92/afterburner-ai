@@ -1,5 +1,6 @@
 pub mod activation;
 pub mod attention;
+pub mod attention_cached;
 pub mod batch_norm;
 pub mod conv;
 pub mod elementwise;

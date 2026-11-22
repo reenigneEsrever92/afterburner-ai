@@ -1,5 +1,6 @@
 pub use crate::activation::*;
 pub use crate::attention::*;
+pub use crate::attention_cached::*;
 pub use crate::batch_norm::*;
 pub use crate::conv::conv2d::*;
 pub use crate::elementwise::*;

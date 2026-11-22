@@ -7,6 +7,7 @@ use afterburner_rustgpu_shared::activation::{
 };
 use afterburner_rustgpu_shared::argmax::RustGpuArgMaxParams;
 use afterburner_rustgpu_shared::attention::RustGpuAttentionParams;
+use afterburner_rustgpu_shared::attention_cached::RustGpuAttentionCachedParams;
 use afterburner_rustgpu_shared::batch_norm::RustGpuBatchNormParams;
 use afterburner_rustgpu_shared::channel_normalize::RustGpuChannelNormalizeParams;
 use afterburner_rustgpu_shared::conv2d::RustGpuConv2DParams;
@@ -921,5 +922,22 @@ pub fn attention(
     let idx = (id.y * 65535 + id.x) as usize;
     if idx < output.len() {
         afterburner_rustgpu_shared::attention::attention(idx, &params, q, k, v, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn attention_cached(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuAttentionCachedParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] q: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] k: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] v: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::attention_cached::attention_cached(
+            idx, &params, q, k, v, output,
+        );
     }
 }

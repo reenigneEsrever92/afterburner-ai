@@ -4,6 +4,7 @@
 pub mod activation;
 pub mod argmax;
 pub mod attention;
+pub mod attention_cached;
 pub mod batch_norm;
 pub mod channel_normalize;
 pub mod conv2d;

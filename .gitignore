@@ -1,3 +1,7 @@
 **/target
 .fastembed_cache
 **/models/
+# large yolov3 binaries are downloaded on first run instead (examples/yolov3.rs);
+# the .weights files land in models/, yolov3.pt is an unused leftover in assets/
+**/assets/yolov3.pt
+**/assets/cars-on-highway-detected.jpg

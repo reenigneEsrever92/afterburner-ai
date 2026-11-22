@@ -14,6 +14,7 @@ use wgpu::{
 
 pub mod argmax;
 pub mod attention;
+pub mod attention_cached;
 pub mod batch_norm;
 pub mod channel_normalize;
 pub mod conv2d;
@@ -722,6 +723,13 @@ pub fn init() {
                             // The wgpu default (256 MiB) is far too small for LLM
                             // weight tensors. Request up to the adapter's maximum.
                             max_buffer_size: adapter_limits.max_buffer_size,
+                            // Bindings also have their own per-binding cap (128 MiB
+                            // by default), which an LLM embedding table or
+                            // `lm_head` exceeds on its own.
+                            max_storage_buffer_binding_size: adapter_limits
+                                .max_storage_buffer_binding_size,
+                            max_uniform_buffer_binding_size: adapter_limits
+                                .max_uniform_buffer_binding_size,
                             ..Default::default()
                         },
                         ..Default::default()
