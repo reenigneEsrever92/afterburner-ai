@@ -7,19 +7,40 @@ use crate::RustGpuShape;
 pub struct RustGpuRmsNormParams<const D: usize> {
     pub shape: RustGpuShape<D>,
     pub epsilon: f32,
+    /// Constant added to the learned weight before it scales the input.
+    ///
+    /// `0.0` is the usual (Llama/Qwen3) RMSNorm, `x * weight / rms`.
+    /// `1.0` is the *zero-centered* variant used by Qwen3.5,
+    /// `x * (1 + weight) / rms`, whose checkpoint stores the weight around 0.
+    pub offset: f32,
 }
 
 impl<const D: usize> RustGpuRmsNormParams<D> {
     pub fn new(shape: RustGpuShape<D>, epsilon: f32) -> Self {
-        Self { shape, epsilon }
+        Self {
+            shape,
+            epsilon,
+            offset: 0.0,
+        }
+    }
+
+    /// Zero-centered RMSNorm: scales by `1 + weight` (Qwen3.5 convention).
+    pub fn new_zero_centered(shape: RustGpuShape<D>, epsilon: f32) -> Self {
+        Self {
+            shape,
+            epsilon,
+            offset: 1.0,
+        }
     }
 }
 
 /// Root-mean-square normalization over the trailing (contiguous) axis.
 ///
-/// For each trailing-axis slice, `output = input * weight / sqrt(mean(input^2) + eps)`.
-/// The per-slice mean-square is recomputed for every element (correctness-first,
-/// mirroring the existing reduction kernels).
+/// For each trailing-axis slice,
+/// `output = input * (weight + offset) / sqrt(mean(input^2) + eps)`.
+/// With `offset = 0` this is standard RMSNorm; with `offset = 1` it is the
+/// zero-centered variant. The per-slice mean-square is recomputed for every
+/// element (correctness-first, mirroring the existing reduction kernels).
 pub fn rms_norm<const D: usize>(
     idx: usize,
     params: &RustGpuRmsNormParams<D>,
@@ -66,7 +87,7 @@ pub fn rms_norm<const D: usize>(
         }
     };
 
-    output[idx] = input[idx] * weight[col] * rsqrt;
+    output[idx] = input[idx] * (weight[col] + params.offset) * rsqrt;
 }
 
 #[cfg(test)]
@@ -105,6 +126,23 @@ mod tests {
         // scale = 1/sqrt(4) = 0.5
         assert!((output[0] - 2.0 * 1.0 * 0.5).abs() < 1e-6);
         assert!((output[1] - 2.0 * 2.0 * 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_rms_norm_zero_centered() {
+        // Same input as `test_rms_norm_applies_weight`, but the weight is
+        // interpreted as an offset from 1: (1 + 1, 1 + 2).
+        let input = [2.0f32, 2.0f32]; // mean(x^2) = 4, scale = 1/2
+        let weight = [1.0f32, 2.0f32];
+        let mut output = [0.0f32; 2];
+
+        let params = RustGpuRmsNormParams::new_zero_centered(RustGpuShape([1, 2]), 0.0);
+        for i in 0..2 {
+            rms_norm(i, &params, &input, &weight, &mut output);
+        }
+
+        assert!((output[0] - 2.0 * 2.0 * 0.5).abs() < 1e-6);
+        assert!((output[1] - 2.0 * 3.0 * 0.5).abs() < 1e-6);
     }
 
     #[test]

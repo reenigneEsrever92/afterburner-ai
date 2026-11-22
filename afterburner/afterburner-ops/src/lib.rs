@@ -4,6 +4,7 @@ pub mod attention_cached;
 pub mod batch_norm;
 pub mod conv;
 pub mod elementwise;
+pub mod gated_delta;
 pub mod gather;
 pub mod matmul;
 pub mod pool;

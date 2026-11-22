@@ -8,6 +8,39 @@ status: draft
 
 # Changelog
 
+## 2026-11-22
+
+- **Added the `jeff` example**: **`jeff-legacy/Jeff-Qwen3.5-0.8B`**, a
+  decision-tuned Qwen3.5-0.8B (~1.7 GB of bf16 weights), now runs on the RustGPU
+  backend. The example downloads the checkpoint (single `model.safetensors` plus
+  `decision_config.json` and `readout.safetensors`), loads the hybrid backbone,
+  builds Jeff's `state-first` decision prompt, runs one forward pass, and scores
+  the option codes through the learned `readout.safetensors` head (`[255,
+  hidden]`). The option codes and readout temperature come from
+  `decision_config.json`; the result is printed as JSON. It never generates free
+  text.
+
+  New primitives in `afterburner-ops` (each with a shared kernel, a SPIR-V entry
+  point and host dispatch):
+  - `CausalConv1d` — depthwise causal 1-D convolution with optional SiLU.
+  - `GatedDeltaPrep` — Gated DeltaNet `beta` and log-decay `g` from
+    `in_proj_a`/`in_proj_b` and the packed `A_log`/`dt_bias`.
+  - `GatedDeltaRule` — the Gated DeltaNet recurrence (L2-normalized q/k, grouped
+    value heads, `1/sqrt(head_dim)` query scale).
+  - `RMSNormZeroCentered` — `x * (1 + weight) / rms`, Qwen3.5's norm convention;
+    the existing `rms_norm` shader gained a weight offset.
+  - Partial RoPE: `rope` now rotates only the first `rotary_dim` dimensions of
+    each head (the width of the `cos`/`sin` tables), copying the rest through.
+
+  The RustGPU backend also gained a counted dispatch (`run_shader_2_counted`) for
+  kernels whose thread count is smaller than their output, which the
+  Gated DeltaNet scan needs.
+
+  Verified: `cargo test -p afterburner-rustgpu-shared` (56 tests),
+  `cargo build -p afterburner-rustgpu` (SPIR-V compiles), and
+  `cargo build --example jeff` (unit tests pass). Not runtime-verified end-to-end
+  (needs a Vulkan GPU and the 1.7 GB checkpoint).
+
 ## 2026-11-18
 
 - **Fixed the `qwen3` example end-to-end** on real hardware (Asahi, Vulkan via

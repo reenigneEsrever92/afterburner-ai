@@ -16,8 +16,11 @@ impl RoPEImpl<RustGpu, f32> for RustGpu {
 
             let shape = input.shape().as_slice();
             let (seq, num_heads, head_dim) = (shape[0], shape[1], shape[2]);
+            // `cos`/`sin` are `[seq, rotary_dim]`; smaller than `head_dim` means
+            // partial RoPE.
+            let rotary_dim = cos.shape().as_slice()[1];
 
-            let params = RustGpuRoPEParams::new(seq, num_heads, head_dim);
+            let params = RustGpuRoPEParams::new_partial(seq, num_heads, head_dim, rotary_dim);
 
             backend.run_shader_3("rope", input.id, cos.id, sin.id, output.id, params);
 

@@ -17,9 +17,11 @@ pub mod attention;
 pub mod attention_cached;
 pub mod batch_norm;
 pub mod channel_normalize;
+pub mod conv1d;
 pub mod conv2d;
 pub mod convert;
 pub mod elementwise;
+pub mod gated_delta;
 pub mod gather;
 pub mod leaky_relu;
 pub mod matmul;
@@ -316,6 +318,49 @@ impl RustGpuBackend {
         output_buffer_id: usize,
         params: T,
     ) {
+        self.run_shader_2_inner(
+            entry_point,
+            buffer1_id,
+            buffer2_id,
+            output_buffer_id,
+            params,
+            None,
+        );
+    }
+
+    /// Like [`Self::run_shader_2`], but dispatches exactly `elements` threads
+    /// instead of deriving the count from the output buffer size.
+    ///
+    /// Useful when a thread writes more than one output element, e.g. a
+    /// recurrence that produces a whole sequence column per thread.
+    pub fn run_shader_2_counted<T>(
+        &mut self,
+        entry_point: &str,
+        buffer1_id: usize,
+        buffer2_id: usize,
+        output_buffer_id: usize,
+        params: T,
+        elements: usize,
+    ) {
+        self.run_shader_2_inner(
+            entry_point,
+            buffer1_id,
+            buffer2_id,
+            output_buffer_id,
+            params,
+            Some(elements),
+        );
+    }
+
+    fn run_shader_2_inner<T>(
+        &mut self,
+        entry_point: &str,
+        buffer1_id: usize,
+        buffer2_id: usize,
+        output_buffer_id: usize,
+        params: T,
+        count: Option<usize>,
+    ) {
         let buffer_1 = self.buffers.get(&buffer1_id).unwrap();
         let buffer_2 = self.buffers.get(&buffer2_id).unwrap();
         let output_buffer = self.buffers.get(&output_buffer_id).unwrap();
@@ -409,7 +454,15 @@ impl RustGpuBackend {
             cpass.set_bind_group(0, &bind_group, &[]);
             cpass.set_pipeline(&compute_pipeline);
             cpass.set_push_constants(0, cast_struct(&params));
-            self.safe_dispatch_workgroups(&mut cpass, output_buffer_id, std::mem::size_of::<f32>());
+
+            match count {
+                Some(elements) => self.dispatch_elements(&mut cpass, elements),
+                None => self.safe_dispatch_workgroups(
+                    &mut cpass,
+                    output_buffer_id,
+                    std::mem::size_of::<f32>(),
+                ),
+            }
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -557,11 +610,19 @@ impl RustGpuBackend {
         } else {
             1
         };
+        self.dispatch_elements(cpass, elements);
+    }
+
+    /// Dispatch exactly `elements` threads (rounded up to whole workgroups),
+    /// independent of the output buffer size. Used by kernels whose thread count
+    /// is smaller than their output, such as a recurrence that writes a whole
+    /// sequence column per thread.
+    fn dispatch_elements(&self, cpass: &mut wgpu::ComputePass, elements: usize) {
         let workgroups = (elements + 63) / 64; // 64 threads per workgroup, round up
 
         debug!(
-            "Dispatch info: buffer_id={}, data_size={}, element_size={}, elements={}, workgroups={}",
-            output_buffer_id, data_size, element_size, elements, workgroups
+            "Dispatch info: elements={}, workgroups={}",
+            elements, workgroups
         );
 
         // GPU limit is 65535 workgroups per dimension, use 2D dispatch if needed

@@ -10,8 +10,12 @@ use afterburner_rustgpu_shared::attention::RustGpuAttentionParams;
 use afterburner_rustgpu_shared::attention_cached::RustGpuAttentionCachedParams;
 use afterburner_rustgpu_shared::batch_norm::RustGpuBatchNormParams;
 use afterburner_rustgpu_shared::channel_normalize::RustGpuChannelNormalizeParams;
+use afterburner_rustgpu_shared::conv1d::RustGpuCausalConv1dParams;
 use afterburner_rustgpu_shared::conv2d::RustGpuConv2DParams;
 use afterburner_rustgpu_shared::elementwise::RustGpuElementwiseParams;
+use afterburner_rustgpu_shared::gated_delta::{
+    RustGpuGatedDeltaPrepParams, RustGpuGatedDeltaRuleParams,
+};
 use afterburner_rustgpu_shared::gather::RustGpuGatherParams;
 use afterburner_rustgpu_shared::matmul::{RustGpuBatchedMatMulParams, RustGpuMatMulParams};
 use afterburner_rustgpu_shared::max::RustGpuMaxParams;
@@ -939,5 +943,49 @@ pub fn attention_cached(
         afterburner_rustgpu_shared::attention_cached::attention_cached(
             idx, &params, q, k, v, output,
         );
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn causal_conv1d(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuCausalConv1dParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] weight: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::conv1d::causal_conv1d(idx, &params, input, weight, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn gated_delta_prep(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuGatedDeltaPrepParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] a: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] b: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] ab: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::gated_delta::gated_delta_prep(idx, &params, a, b, ab, output);
+    }
+}
+
+#[spirv(compute(threads(256)))]
+pub fn gated_delta_rule(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuGatedDeltaRuleParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] mixed: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] gb: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    // One thread per (value head, value dim); each writes a whole column.
+    if idx < params.num_v_heads as usize * params.value_head_dim as usize {
+        afterburner_rustgpu_shared::gated_delta::gated_delta_rule(idx, &params, mixed, gb, output);
     }
 }
