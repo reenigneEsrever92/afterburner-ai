@@ -8,6 +8,7 @@ pub mod argmax;
 pub mod batch_norm;
 pub mod channel_normalize;
 pub mod conv2d;
+pub mod gather;
 pub mod matmul;
 pub mod prelude;
 pub mod softmax;

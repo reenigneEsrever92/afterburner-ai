@@ -1,6 +1,11 @@
 use std::process::Command;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Regenerate the SPIR-V when the shader entry points or the shared kernels
+    // they call change, so `include_bytes!` never picks up a stale module.
+    println!("cargo:rerun-if-changed=../../shaders/afterburner-shaders/src");
+    println!("cargo:rerun-if-changed=../afterburner-rustgpu-shared/src");
+
     let current_dir = std::env::current_dir()?;
     let mut build_dir = current_dir.clone();
     build_dir.push("../../shaders");

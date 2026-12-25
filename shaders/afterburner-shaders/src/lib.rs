@@ -695,6 +695,19 @@ pub fn transpose(
     }
 }
 
+#[spirv(compute(threads(64)))]
+pub fn slice(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(push_constant)] params: &RustGpuSliceParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] input: &[f32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] output: &mut [f32],
+) {
+    let idx = (id.y * 65535 + id.x) as usize;
+    if idx < output.len() {
+        afterburner_rustgpu_shared::reshape::slice(idx, &params, input, output);
+    }
+}
+
 #[spirv(compute(threads(256)))]
 pub fn matmul(
     #[spirv(global_invocation_id)] id: UVec3,
